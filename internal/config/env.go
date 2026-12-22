@@ -3,10 +3,15 @@ package config
 import "os"
 
 func getEnv(key, fallback string) string {
-	return ""
+	val, err := getRequiredEnv(key)
+	if err != nil {
+		return fallback
+	}
+
+	return val
 }
 
-// Returns an error if an environment variable is not set or is empty
+// getRequiredEnv returns an error if an environment variable is not set or is empty
 func getRequiredEnv(key string) (string, error) {
 	val, ok := os.LookupEnv(key)
 	if !ok || val == "" {

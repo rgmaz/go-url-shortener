@@ -34,3 +34,26 @@ func Test_getRequiredEnv(t *testing.T) {
 		})
 	}
 }
+
+func Test_getEnv(t *testing.T) {
+	t.Setenv("TEST_STR", "foo")
+	t.Setenv("TEST_EMPTY", "")
+	tests := []struct {
+		name     string
+		key      string
+		fallback string
+		want     string
+	}{
+		{name: "existing key", key: "TEST_STR", fallback: "bar", want: "foo"},
+		{name: "unset key", key: "UNSET", fallback: "bar", want: "bar"},
+		{name: "epty key", key: "TEST_EMPTY", fallback: "bar", want: "bar"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := getEnv(tt.key, tt.fallback)
+			if got != tt.want {
+				t.Errorf("getEnv() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
