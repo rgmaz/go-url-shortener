@@ -1,6 +1,10 @@
 package config
 
-import "os"
+import (
+	"os"
+
+	"github.com/rgmaz/go-url-shortener/internal/helper"
+)
 
 func getEnv(key, fallback string) string {
 	val, err := getRequiredEnv(key)
@@ -14,7 +18,7 @@ func getEnv(key, fallback string) string {
 // getRequiredEnv returns an error if an environment variable is not set or is empty
 func getRequiredEnv(key string) (string, error) {
 	val, ok := os.LookupEnv(key)
-	if !ok || val == "" {
+	if !ok || helper.IsEmptyString(val) {
 		return "", ErrEnvNotFound{key: key}
 	}
 	return val, nil
