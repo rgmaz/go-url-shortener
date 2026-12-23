@@ -6,22 +6,32 @@ import (
 )
 
 const (
-	serverModeKey        = "SERVER_MODE"
-	dbURLKey             = "DATABASE_URL"
-	dbMaxConnKey         = "DATABASE_MAX_CONN"
-	dbMinConnKey         = "DATABASE_MIN_CONN"
-	dbMaxConnLifetimeKey = "DATABASE_MAX_CONN_LIFETIME_MINUTES"
-	dbMaxConnIdleTimeKey = "DATABASE_MAX_CONN_IDLE_TIME_MINUTES"
+	serverModeKey              = "SERVER_MODE"
+	dbURLKey                   = "DATABASE_URL"
+	dbMaxConnKey               = "DATABASE_MAX_CONN"
+	dbMinConnKey               = "DATABASE_MIN_CONN"
+	dbMaxConnLifetimeKey       = "DATABASE_MAX_CONN_LIFETIME_MINUTES"
+	dbMaxConnIdleTimeKey       = "DATABASE_MAX_CONN_IDLE_TIME_MINUTES"
+	serverAddrKey              = "SERVER_ADDRESS"
+	serverReadHeaderTimeoutKey = "SERVER_READ_HEADER_TIMEOUT_SECONDS"
+	serverReadTimeoutKey       = "SERVER_READ_TIMEOUT_SECONDS"
+	serverWriteTimeoutKey      = "SERVER_WRITE_TIMEOUT_SECONDS"
+	serverIdleTimeoutKey       = "SERVER_IDLE_TIMEOUT_SECONDS"
 )
 
 // Config holds the configuration values
 type Config struct {
-	ServerMode        string // "dev" or "prod"
-	DBUrl             string
-	DBMaxConn         int
-	DBMinConn         int
-	DBMaxConnLifetime time.Duration
-	DBMaxConnIdleTime time.Duration
+	ServerMode              string // "dev" or "prod"
+	DBUrl                   string
+	DBMaxConn               int
+	DBMinConn               int
+	DBMaxConnLifetime       time.Duration
+	DBMaxConnIdleTime       time.Duration
+	ServerAddr              string
+	ServerReadHeaderTimeout time.Duration
+	ServerReadTimeout       time.Duration
+	ServerWriteTimeout      time.Duration
+	ServerIdleTimeout       time.Duration
 }
 
 // Init initializes the Config struct
@@ -53,12 +63,37 @@ func Init() (*Config, error) {
 		return nil, ErrInvalidEnvType{dbMaxConnIdleTimeKey, "int"}
 	}
 
+	serverReadHeaderTimout, err := strconv.Atoi(getEnv(serverReadHeaderTimeoutKey, "5"))
+	if err != nil {
+		return nil, ErrInvalidEnvType{serverReadHeaderTimeoutKey, "int"}
+	}
+
+	serverReadTimout, err := strconv.Atoi(getEnv(serverReadTimeoutKey, "5"))
+	if err != nil {
+		return nil, ErrInvalidEnvType{serverReadTimeoutKey, "int"}
+	}
+
+	serverWriteTimout, err := strconv.Atoi(getEnv(serverWriteTimeoutKey, "5"))
+	if err != nil {
+		return nil, ErrInvalidEnvType{serverWriteTimeoutKey, "int"}
+	}
+
+	serverIdleTimeout, err := strconv.Atoi(getEnv(serverIdleTimeoutKey, "60"))
+	if err != nil {
+		return nil, ErrInvalidEnvType{serverIdleTimeoutKey, "int"}
+	}
+
 	return &Config{
-		ServerMode:        getEnv(serverModeKey, "dev"),
-		DBUrl:             dbURL,
-		DBMaxConn:         dbMaxConn,
-		DBMinConn:         dbMinConn,
-		DBMaxConnLifetime: time.Duration(maxConnLifetime) * time.Minute,
-		DBMaxConnIdleTime: time.Duration(maxConnIdleTime) * time.Minute,
+		ServerMode:              getEnv(serverModeKey, "dev"),
+		DBUrl:                   dbURL,
+		DBMaxConn:               dbMaxConn,
+		DBMinConn:               dbMinConn,
+		DBMaxConnLifetime:       time.Duration(maxConnLifetime) * time.Minute,
+		DBMaxConnIdleTime:       time.Duration(maxConnIdleTime) * time.Minute,
+		ServerAddr:              getEnv(serverAddrKey, ":8000"),
+		ServerReadHeaderTimeout: time.Duration(serverReadHeaderTimout) * time.Second,
+		ServerReadTimeout:       time.Duration(serverReadTimout) * time.Second,
+		ServerWriteTimeout:      time.Duration(serverWriteTimout) * time.Second,
+		ServerIdleTimeout:       time.Duration(serverIdleTimeout) * time.Second,
 	}, nil
 }

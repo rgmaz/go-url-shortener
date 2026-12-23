@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -30,7 +31,6 @@ func main() {
 	}))
 	slog.SetDefault(logger)
 
-	// TODO: use for server graceful shutdown
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -46,6 +46,37 @@ func main() {
 	defer db.Close()
 	slog.Info("database connection pool initialized")
 
-	// TODO: setup proper server with timeouts and graceful shutdown
-	http.ListenAndServe(":8080", api.Mount())
+	// Setup and start server
+	server := &http.Server{
+		Addr:              cfg.ServerAddr,
+		Handler:           api.Mount(),
+		ReadHeaderTimeout: cfg.ServerReadHeaderTimeout,
+		ReadTimeout:       cfg.ServerReadTimeout,
+		WriteTimeout:      cfg.ServerWriteTimeout,
+		IdleTimeout:       cfg.ServerIdleTimeout,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
+	}
+
+	shutdownErr := make(chan error, 1)
+	go func() {
+		<-ctx.Done()
+		stop() // allow a second Ctrl+C / SIGTERM to force-exit
+
+		slog.Info("shuttindown server")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+
+		shutdownErr <- server.Shutdown(shutdownCtx)
+	}()
+
+	slog.Info("starting server", "address", server.Addr)
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		slog.Error("server failed", "error", err)
+		stop()
+		return
+	}
+
+	if err := <-shutdownErr; err != nil {
+		slog.Error("server shutdown failed", "error", err)
+	}
 }
