@@ -52,7 +52,8 @@ func TestChain(t *testing.T) {
 type logEntry struct {
 	Msg       string `json:"msg"`
 	Level     string `json:"level"`
-	RequestIP string `json:"request ip"`
+	RequestID string `json:"request_id"`
+	RequestIP string `json:"request_ip"`
 	Method    string `json:"method"`
 	Path      string `json:"path"`
 	Status    string `json:"status"`
@@ -158,8 +159,11 @@ func TestLogging(t *testing.T) {
 			if entry.Msg != "http request" {
 				t.Errorf("msg = %q, want %q", entry.Msg, "http request")
 			}
+			if entry.RequestID != "" {
+				t.Errorf("request_id = %q, want empty when RequestID middleware is not chained", entry.RequestID)
+			}
 			if entry.RequestIP != req.RemoteAddr {
-				t.Errorf("request ip = %q, want %q", entry.RequestIP, req.RemoteAddr)
+				t.Errorf("request_ip = %q, want %q", entry.RequestIP, req.RemoteAddr)
 			}
 			if entry.Method != tt.method {
 				t.Errorf("method = %q, want %q", entry.Method, tt.method)
@@ -342,6 +346,60 @@ func TestRequestID(t *testing.T) {
 			}
 			if got := middleware.GetRequestID(req); got != "" {
 				t.Errorf("original request context mutated: request id = %q", got)
+			}
+		})
+	}
+}
+
+func TestLoggingWithRequestID(t *testing.T) {
+	const canonicalID = "550e8400-e29b-41d4-a716-446655440000"
+
+	tests := []struct {
+		name     string
+		incoming string
+		want     string
+	}{
+		{name: "missing header generates id"},
+		{name: "malformed header replaced", incoming: "not-a-uuid"},
+		{name: "valid uuid preserved", incoming: canonicalID, want: canonicalID},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			buf := captureSlog(t)
+
+			var handlerSeenID string
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				handlerSeenID = middleware.GetRequestID(r)
+				w.WriteHeader(http.StatusCreated)
+			})
+
+			req := httptest.NewRequest(http.MethodGet, "/links", nil)
+			if tt.incoming != "" {
+				req.Header.Set(middleware.RequestIDHeader, tt.incoming)
+			}
+			rec := httptest.NewRecorder()
+
+			middleware.Chain(middleware.RequestID, middleware.Logging)(handler).ServeHTTP(rec, req)
+
+			respID := rec.Header().Get(middleware.RequestIDHeader)
+			if respID == "" {
+				t.Fatal("response X-Request-ID header is empty")
+			}
+			if tt.want != "" && respID != tt.want {
+				t.Errorf("response X-Request-ID = %q, want %q", respID, tt.want)
+			}
+
+			if handlerSeenID != respID {
+				t.Errorf("handler request id = %q, want %q", handlerSeenID, respID)
+			}
+
+			entry := decodeLogEntry(t, buf)
+			if entry.RequestID != respID {
+				t.Errorf("logged request_id = %q, want %q", entry.RequestID, respID)
+			}
+			if entry.Status != "Created" {
+				t.Errorf("logged status = %q, want %q", entry.Status, "Created")
 			}
 		})
 	}

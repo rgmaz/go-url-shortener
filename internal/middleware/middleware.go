@@ -73,7 +73,8 @@ func Logging(next http.Handler) http.Handler {
 
 		slog.Info(
 			"http request",
-			"request ip", requestIP,
+			"request_id", GetRequestID(r),
+			"request_ip", requestIP,
 			"method", method,
 			"path", path,
 			"status", status,
