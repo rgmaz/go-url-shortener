@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/rgmaz/go-url-shortener/internal/api"
 	"github.com/rgmaz/go-url-shortener/internal/config"
 	"github.com/rgmaz/go-url-shortener/internal/database"
 )
@@ -43,4 +45,7 @@ func main() {
 	}
 	defer db.Close()
 	slog.Info("database connection pool initialized")
+
+	// TODO: setup proper server with timeouts and graceful shutdown
+	http.ListenAndServe(":8080", api.Mount())
 }
