@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -58,6 +59,7 @@ type logEntry struct {
 	Path      string `json:"path"`
 	Status    string `json:"status"`
 	Duration  int64  `json:"duration"`
+	Error     string `json:"error"`
 }
 
 func captureSlog(t *testing.T) *bytes.Buffer {
@@ -402,6 +404,179 @@ func TestLoggingWithRequestID(t *testing.T) {
 				t.Errorf("logged status = %q, want %q", entry.Status, "Created")
 			}
 		})
+	}
+}
+
+func TestRecoverPanicNoPanic(t *testing.T) {
+	buf := captureSlog(t)
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Test", "yes")
+		w.WriteHeader(http.StatusCreated)
+		if _, err := w.Write([]byte("created")); err != nil {
+			t.Errorf("write response: %v", err)
+		}
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/ok", nil)
+	rec := httptest.NewRecorder()
+
+	middleware.RecoverPanic(handler).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusCreated)
+	}
+	if got := rec.Body.String(); got != "created" {
+		t.Fatalf("body = %q, want %q", got, "created")
+	}
+	if got := rec.Header().Get("X-Test"); got != "yes" {
+		t.Fatalf("X-Test header = %q, want %q", got, "yes")
+	}
+	if got := rec.Header().Get("Connection"); got != "" {
+		t.Errorf("Connection header = %q, want empty", got)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("log output = %q, want empty", buf.String())
+	}
+}
+
+func TestRecoverPanic(t *testing.T) {
+	tests := []struct {
+		name     string
+		panicVal any
+	}{
+		{name: "string panic", panicVal: "boom"},
+		{name: "error panic", panicVal: errors.New("boom")},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			buf := captureSlog(t)
+
+			handler := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				panic(tt.panicVal)
+			})
+
+			req := httptest.NewRequest(http.MethodGet, "/panic", nil)
+			rec := httptest.NewRecorder()
+
+			middleware.RecoverPanic(handler).ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
+			}
+			if got := rec.Header().Get("Content-Type"); got != "application/json" {
+				t.Errorf("Content-Type = %q, want %q", got, "application/json")
+			}
+			if got := rec.Header().Get("Connection"); got != "close" {
+				t.Errorf("Connection = %q, want %q", got, "close")
+			}
+			if got := rec.Body.String(); got != `{"error":"Internal Server Error"}` {
+				t.Errorf("body = %q, want %q", got, `{"error":"Internal Server Error"}`)
+			}
+
+			entry := decodeLogEntry(t, buf)
+			if entry.Level != "ERROR" {
+				t.Errorf("level = %q, want %q", entry.Level, "ERROR")
+			}
+			if entry.Msg != "recovered from panic" {
+				t.Errorf("msg = %q, want %q", entry.Msg, "recovered from panic")
+			}
+			if entry.Error != "boom" {
+				t.Errorf("error = %q, want %q", entry.Error, "boom")
+			}
+			if entry.RequestID != "" {
+				t.Errorf("request_id = %q, want empty when RequestID middleware is not chained", entry.RequestID)
+			}
+		})
+	}
+}
+
+func TestRecoverPanicAfterResponseStarted(t *testing.T) {
+	tests := []struct {
+		name     string
+		write    func(t *testing.T, w http.ResponseWriter)
+		wantCode int
+		wantBody string
+	}{
+		{
+			name: "after WriteHeader",
+			write: func(_ *testing.T, w http.ResponseWriter) {
+				w.WriteHeader(http.StatusCreated)
+			},
+			wantCode: http.StatusCreated,
+			wantBody: "",
+		},
+		{
+			name: "after body write",
+			write: func(t *testing.T, w http.ResponseWriter) {
+				if _, err := w.Write([]byte("partial")); err != nil {
+					t.Errorf("write response: %v", err)
+				}
+			},
+			wantCode: http.StatusOK,
+			wantBody: "partial",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			buf := captureSlog(t)
+
+			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				tt.write(t, w)
+				panic("boom")
+			})
+
+			req := httptest.NewRequest(http.MethodGet, "/panic", nil)
+			rec := httptest.NewRecorder()
+
+			middleware.RecoverPanic(handler).ServeHTTP(rec, req)
+
+			if rec.Code != tt.wantCode {
+				t.Fatalf("status = %d, want %d", rec.Code, tt.wantCode)
+			}
+			if got := rec.Body.String(); got != tt.wantBody {
+				t.Errorf("body = %q, want %q without appended JSON error", got, tt.wantBody)
+			}
+
+			entry := decodeLogEntry(t, buf)
+			if entry.Level != "ERROR" {
+				t.Errorf("level = %q, want %q", entry.Level, "ERROR")
+			}
+			if entry.Msg != "recovered from panic" {
+				t.Errorf("msg = %q, want %q", entry.Msg, "recovered from panic")
+			}
+			if entry.Error != "boom" {
+				t.Errorf("error = %q, want %q", entry.Error, "boom")
+			}
+		})
+	}
+}
+
+func TestRecoverPanicWithRequestID(t *testing.T) {
+	buf := captureSlog(t)
+
+	handler := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic("boom")
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/panic", nil)
+	rec := httptest.NewRecorder()
+
+	middleware.Chain(middleware.RequestID, middleware.RecoverPanic)(handler).ServeHTTP(rec, req)
+
+	respID := rec.Header().Get(middleware.RequestIDHeader)
+	if respID == "" {
+		t.Fatal("response X-Request-ID header is empty")
+	}
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
+	}
+
+	entry := decodeLogEntry(t, buf)
+	if entry.RequestID != respID {
+		t.Errorf("logged request_id = %q, want %q", entry.RequestID, respID)
 	}
 }
 

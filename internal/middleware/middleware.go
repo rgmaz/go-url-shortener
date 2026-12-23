@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rgmaz/go-url-shortener/internal/helper"
 )
 
 type Middleware func(http.Handler) http.Handler
@@ -90,6 +91,7 @@ func GetRequestID(r *http.Request) string {
 	return id
 }
 
+// RequestID is middleware that adds a unique request ID to each request
 func RequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Check if request ID is a valid UUID and normalize it
@@ -107,5 +109,36 @@ func RequestID(next http.Handler) http.Handler {
 		ctx := context.WithValue(r.Context(), RequestIDKey, requestID)
 		next.ServeHTTP(w, r.WithContext(ctx))
 
+	})
+}
+
+// RecoverPanic is middleware that recovers from panics
+func RecoverPanic(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		wrappedW := &wrappedWriter{
+			statusCode:     http.StatusOK,
+			ResponseWriter: w,
+		}
+
+		defer func() {
+			if err := recover(); err != nil {
+				slog.Error(
+					"recovered from panic",
+					"request_id", GetRequestID(r),
+					"error", err,
+				)
+
+				if wrappedW.wroteHeader {
+					// The response has already started; do not append an
+					// error body or attempt to change the status.
+					return
+				}
+
+				wrappedW.Header().Set("Connection", "close")
+				helper.JSONErrorResponse(wrappedW, http.StatusInternalServerError, "")
+			}
+		}()
+
+		next.ServeHTTP(wrappedW, r)
 	})
 }
