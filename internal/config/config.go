@@ -17,6 +17,10 @@ const (
 	serverReadTimeoutKey       = "SERVER_READ_TIMEOUT_SECONDS"
 	serverWriteTimeoutKey      = "SERVER_WRITE_TIMEOUT_SECONDS"
 	serverIdleTimeoutKey       = "SERVER_IDLE_TIMEOUT_SECONDS"
+	smtpPasswordKey            = "SMTP_PASSWORD"
+	smtpHostKey                = "SMTP_HOST"
+	smtpPortKey                = "SMTP_PORT"
+	smtpUsernameKey            = "SMTP_USERNAME"
 )
 
 // Config holds the configuration values
@@ -32,6 +36,10 @@ type Config struct {
 	ServerReadTimeout       time.Duration
 	ServerWriteTimeout      time.Duration
 	ServerIdleTimeout       time.Duration
+	SMTPPassword            string
+	SMTPHost                string
+	SMTPPort                int
+	SMTPUsername            string
 }
 
 // Init initializes the Config struct
@@ -83,6 +91,30 @@ func Init() (*Config, error) {
 		return nil, ErrInvalidEnvType{serverIdleTimeoutKey, "int"}
 	}
 
+	smtpPassword, err := getRequiredEnv(smtpPasswordKey)
+	if err != nil {
+		return nil, ErrEnvNotFound{smtpPasswordKey}
+	}
+
+	smtpHost, err := getRequiredEnv(smtpHostKey)
+	if err != nil {
+		return nil, ErrEnvNotFound{smtpHostKey}
+	}
+
+	smtpPortStr, err := getRequiredEnv(smtpPortKey)
+	if err != nil {
+		return nil, ErrEnvNotFound{smtpPortKey}
+	}
+	smtpPort, err := strconv.Atoi(smtpPortStr)
+	if err != nil {
+		return nil, ErrInvalidEnvType{smtpPortKey, "int"}
+	}
+
+	smtpUsername, err := getRequiredEnv(smtpUsernameKey)
+	if err != nil {
+		return nil, ErrEnvNotFound{smtpUsernameKey}
+	}
+
 	return &Config{
 		ServerMode:              getEnv(serverModeKey, "dev"),
 		DBUrl:                   dbURL,
@@ -95,5 +127,9 @@ func Init() (*Config, error) {
 		ServerReadTimeout:       time.Duration(serverReadTimout) * time.Second,
 		ServerWriteTimeout:      time.Duration(serverWriteTimout) * time.Second,
 		ServerIdleTimeout:       time.Duration(serverIdleTimeout) * time.Second,
+		SMTPPassword:            smtpPassword,
+		SMTPHost:                smtpHost,
+		SMTPPort:                smtpPort,
+		SMTPUsername:            smtpUsername,
 	}, nil
 }

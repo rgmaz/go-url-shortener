@@ -79,4 +79,5 @@ func main() {
 	if err := <-shutdownErr; err != nil {
 		slog.Error("server shutdown failed", "error", err)
 	}
+
 }
