@@ -1,13 +1,29 @@
 package middleware
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"slices"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 type Middleware func(http.Handler) http.Handler
+
+type wrappedWriter struct {
+	http.ResponseWriter
+	statusCode  int
+	wroteHeader bool
+}
+
+type ctxKey string
+
+const (
+	RequestIDKey    ctxKey = "request_id"
+	RequestIDHeader string = "X-Request-ID"
+)
 
 // Chain composes middlewares into a group and executes them from let to right.
 //
@@ -20,12 +36,6 @@ func Chain(m ...Middleware) Middleware {
 
 		return h
 	}
-}
-
-type wrappedWriter struct {
-	http.ResponseWriter
-	statusCode  int
-	wroteHeader bool
 }
 
 func (w *wrappedWriter) WriteHeader(statusCode int) {
@@ -69,5 +79,32 @@ func Logging(next http.Handler) http.Handler {
 			"status", status,
 			"duration", duration,
 		)
+	})
+}
+
+// GetRequestID extracts and returns the request ID from the request context
+func GetRequestID(r *http.Request) string {
+	id, _ := r.Context().Value(RequestIDKey).(string)
+
+	return id
+}
+
+func RequestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Check if request ID is a valid UUID and normalize it
+		requestID := r.Header.Get(RequestIDHeader)
+		if err := uuid.Validate(requestID); err != nil {
+			requestID = uuid.NewString()
+		} else if parsed, err := uuid.Parse(requestID); err != nil {
+			requestID = uuid.NewString()
+		} else {
+			requestID = parsed.String()
+		}
+
+		// Add request ID to header and request context
+		w.Header().Set(RequestIDHeader, requestID)
+		ctx := context.WithValue(r.Context(), RequestIDKey, requestID)
+		next.ServeHTTP(w, r.WithContext(ctx))
+
 	})
 }

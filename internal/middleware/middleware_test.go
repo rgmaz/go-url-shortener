@@ -2,13 +2,16 @@ package middleware_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/rgmaz/go-url-shortener/internal/middleware"
 )
 
@@ -260,6 +263,120 @@ func TestLoggingRecordsFirstStatus(t *testing.T) {
 			entry := decodeLogEntry(t, buf)
 			if entry.Status != tt.wantStatus {
 				t.Errorf("logged status = %q, want %q", entry.Status, tt.wantStatus)
+			}
+		})
+	}
+}
+
+func TestRequestID(t *testing.T) {
+	const canonicalID = "550e8400-e29b-41d4-a716-446655440000"
+
+	tests := []struct {
+		name     string
+		incoming string
+		want     string
+	}{
+		{name: "missing header generates id"},
+		{name: "malformed header replaced", incoming: "not-a-uuid"},
+		{name: "short header replaced", incoming: "1234"},
+		{name: "whitespace-padded uuid replaced", incoming: " " + canonicalID + " "},
+		{name: "valid uuid preserved", incoming: canonicalID, want: canonicalID},
+		{name: "uppercase uuid normalized", incoming: strings.ToUpper(canonicalID), want: canonicalID},
+		{name: "hyphenless uuid normalized", incoming: strings.ReplaceAll(canonicalID, "-", ""), want: canonicalID},
+		{name: "urn uuid normalized", incoming: "urn:uuid:" + canonicalID, want: canonicalID},
+		{name: "braced uuid normalized", incoming: "{" + canonicalID + "}", want: canonicalID},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var gotID, gotHeaderInHandler string
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotID = middleware.GetRequestID(r)
+				gotHeaderInHandler = w.Header().Get(middleware.RequestIDHeader)
+				w.WriteHeader(http.StatusCreated)
+			})
+
+			req := httptest.NewRequest(http.MethodGet, "/links", nil)
+			if tt.incoming != "" {
+				req.Header.Set(middleware.RequestIDHeader, tt.incoming)
+			}
+			rec := httptest.NewRecorder()
+
+			middleware.RequestID(handler).ServeHTTP(rec, req)
+
+			respID := rec.Header().Get(middleware.RequestIDHeader)
+			if respID == "" {
+				t.Fatal("response X-Request-ID header is empty")
+			}
+			if err := uuid.Validate(respID); err != nil {
+				t.Errorf("response X-Request-ID %q is not a valid UUID: %v", respID, err)
+			}
+
+			parsed, err := uuid.Parse(respID)
+			if err != nil {
+				t.Fatalf("parse response X-Request-ID %q: %v", respID, err)
+			}
+			if parsed.String() != respID {
+				t.Errorf("response X-Request-ID = %q, want canonical %q", respID, parsed.String())
+			}
+
+			if gotID != respID {
+				t.Errorf("context request id = %q, response header = %q", gotID, respID)
+			}
+			if gotHeaderInHandler != respID {
+				t.Errorf("header seen by handler = %q, want %q", gotHeaderInHandler, respID)
+			}
+
+			if tt.want != "" {
+				if respID != tt.want {
+					t.Errorf("response X-Request-ID = %q, want %q", respID, tt.want)
+				}
+			} else if respID == tt.incoming {
+				t.Errorf("response X-Request-ID = %q, want a newly generated id", respID)
+			}
+
+			if rec.Code != http.StatusCreated {
+				t.Errorf("status = %d, want %d", rec.Code, http.StatusCreated)
+			}
+			if got := middleware.GetRequestID(req); got != "" {
+				t.Errorf("original request context mutated: request id = %q", got)
+			}
+		})
+	}
+}
+
+func TestGetRequestID(t *testing.T) {
+	tests := []struct {
+		name string
+		ctx  context.Context
+		want string
+	}{
+		{
+			name: "present",
+			ctx:  context.WithValue(context.Background(), middleware.RequestIDKey, "request-123"),
+			want: "request-123",
+		},
+		{
+			name: "missing",
+			ctx:  context.Background(),
+			want: "",
+		},
+		{
+			name: "wrong type",
+			ctx:  context.WithValue(context.Background(), middleware.RequestIDKey, 123),
+			want: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(tt.ctx)
+			if got := middleware.GetRequestID(req); got != tt.want {
+				t.Errorf("GetRequestID() = %q, want %q", got, tt.want)
 			}
 		})
 	}
